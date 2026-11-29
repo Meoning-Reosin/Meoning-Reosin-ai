@@ -22,9 +22,9 @@ Meoning-Reosin-ai/
 ├── recognition/
 │   └── build_index.py  # 건물 인식 참조 벡터 만들기
 └── recommend/
-    ├── README.md       # 태그 파일 모양, 검수 규칙
+    ├── README.md       # tags.csv 모양, 검수 규칙
     ├── extract_tags.py # 추천 축별 태그·근거 뽑기 (LLM 초안)
-    └── tags/           # 장소별 태그 파일 (사람이 검수)
+    └── tags.csv        # 장소·축별 태그 (사람이 검수)
 ```
 
 - `recognition/`, `recommend/`, `description/`, `congestion/`은 각 기능 브랜치에서 만듭니다.
@@ -74,7 +74,7 @@ python recommend/extract_tags.py
 
 - 사진과 데이터는 레포에 올리지 않고 Azure Blob Storage에 둡니다.
 - 정제된 사진은 `curated` 컨테이너의 `{place_id}/` 경로에 장소별로 저장합니다.
-- 예외: 사람이 검수하는 추천 태그 파일(`recommend/tags/`)은 레포에 올립니다. 고친 기록을 git에 남기기 위해서입니다.
+- 예외: 사람이 검수하는 추천 태그 파일(`recommend/tags.csv`)은 레포에 올립니다. 고친 기록을 git에 남기기 위해서입니다.
 
 ## 건물 인식 Model Contract
 
