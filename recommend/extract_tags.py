@@ -6,15 +6,15 @@
 흐름
   1. DB에서 추천 축(axes)과 장소 해설(place_scripts)을 읽음
   2. 장소마다 Azure OpenAI(chat 모델)에게 축별 태그와 근거 문장을 뽑게 함
-  3. recommend/tags/{place_id}.json 으로 저장 (reviewed: false)
+  3. recommend/tags.csv 끝에 축마다 한 줄씩 추가 (reviewed: false)
   → 사람이 파일을 열어 검수하고 reviewed를 true로 바꿈
-  → 다음 단계 스크립트가 reviewed: true 파일만 임베딩해서 DB(place_axis_tags)에 넣음
+  → 다음 단계 스크립트가 reviewed: true 줄만 임베딩해서 DB(place_axis_tags)에 넣음
 
 접속
   - DB: .env의 DATABASE_URL (axes, place_scripts 읽기 권한)
   - Azure OpenAI: .env의 AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_KEY, AZURE_OPENAI_CHAT_DEPLOYMENT
 
-  이미 파일이 있는 장소는 건너뜀 (검수한 내용을 덮어쓰지 않게)
+  tags.csv에 이미 있는 장소는 건너뜀 (검수한 내용을 덮어쓰지 않게)
 
 실행
   python recommend/extract_tags.py            # 실제 실행
@@ -22,6 +22,7 @@
 '''
 
 import argparse
+import csv
 import json
 import os
 import sys
@@ -38,11 +39,12 @@ API_VERSION = "2024-10-21"                    # Azure OpenAI REST API 형식 버
 CALL_INTERVAL = 1                             # 1초 간격
 MAX_RETRY = 5                                 # 429 -> 다시 시도할 횟수
 RETRY_WAIT = 10                               # 429 -> retry까지 쉬는 시간
-TAGS_DIR = Path(__file__).parent / "tags"     # 결과 파일 폴더 (recommend/tags/)
-MAX_TAGS = 3                                  # 축마다 태그 최대 개수
+TAGS_FILE = Path(__file__).parent / "tags.csv"   # 결과 파일 (recommend/tags.csv)
+CSV_COLUMNS = ["place_id", "place_name", "axis", "tags", "evidence", "warnings", "reviewed"]
+MAX_TAGS = 3                                     # 축마다 태그 최대 개수
 
 
-# 1. DB 읽기
+# 1. DB 읽기 (axes + place_scripts)
 
 #axes 테이블
 SELECT_AXES = """
@@ -51,11 +53,12 @@ SELECT_AXES = """
     ORDER BY axis_id
 """
 
-#place_scripts 테이블
+#place_scripts 테이블 + 장소 이름 (검수할 때 알아보기 쉽게)
 SELECT_SCRIPTS = """
-    SELECT place_id, content_ko
-    FROM place_scripts
-    ORDER BY place_id
+    SELECT s.place_id, p.name_ko, s.content_ko
+    FROM place_scripts AS s
+    JOIN places AS p ON p.place_id = s.place_id
+    ORDER BY s.place_id
 """
 
 #DB에서 받은 값을 dict로 변환
@@ -74,7 +77,7 @@ def load_axes(conn):
 #해설 읽기
 def load_scripts(conn):
     '''
-    → [(place_id, content_ko), ...]
+    → [(place_id, name_ko, content_ko), ...]
     '''
     with conn.cursor() as cur:
         cur.execute(SELECT_SCRIPTS)
@@ -88,19 +91,23 @@ def connect_db():
     return psycopg.connect(database_url)
 
 
-# 2. 이어하기: 이미 파일이 있는 장소는 빼기 
-def tag_path(place_id):
-    '''장소 하나의 결과 파일 경로 → recommend/tags/{place_id}.json'''
-    return TAGS_DIR / f"{place_id}.json"
+# 2. 이미 한 장소 빼기 (즉 tags.csv에 이미 있는 장소는 빼기)
+def done_place_ids():
+    '''tags.csv에 이미 있는 place_id 모음 (파일이 없으면 빈 모음)'''
+    if not TAGS_FILE.exists():
+        return set()
+    with open(TAGS_FILE, encoding="utf-8-sig", newline="") as f:
+        return {int(row["place_id"]) for row in csv.DictReader(f)}
 
 # 아직 안 한 장소만 남기기
 def filter_todo(scripts):
     '''
-    → 아직 파일이 없는 장소만 [(place_id, content_ko), ...]
-    파일이 있으면 검수 중이거나 검수가 끝난 것 → 덮어쓰지 않음
-    해설이 바뀌어서 다시 뽑고 싶으면 그 장소 파일을 지우고 실행
+    → tags.csv에 아직 없는 장소만 [(place_id, name_ko, content_ko), ...]
+    이미 있으면 검수 중이거나 검수가 끝난 것 → 덮어쓰지 않음
+    해설이 바뀌어서 다시 뽑고 싶으면 tags.csv에서 그 장소 줄을 지우고 실행
     '''
-    return [(place_id, content) for place_id, content in scripts if not tag_path(place_id).exists()]
+    done = done_place_ids()
+    return [script for script in scripts if script[0] not in done]
 
 
 # 3. GPT에게 보낼 질문 만들기
@@ -184,24 +191,24 @@ def in_text(part, whole):
 
 def check_answer(answer, axes, content):
     '''
-    GPT 답 → ({축 key: {"tags", "evidence"}}, [경고, ...])
-    JSON이 아니면 (None, []) → 그 장소는 건너뜀
-    축이 빠졌거나 근거가 해설에 없으면 경고를 남김 → 검수할 때 먼저 볼 곳
+    GPT 답 → {축 key: {"tags", "evidence", "warnings"}}
+    JSON이 아니면 None → 그 장소는 건너뜀
+    축이 빠졌거나 근거가 해설에 없으면 그 축에 경고를 남김 → 검수할 때 먼저 볼 곳
     '''
     try:
         data = json.loads(answer)
     except json.JSONDecodeError:
-        return None, []
+        return None
     if not isinstance(data, dict):
-        return None, []
+        return None
 
     result = {}
-    warnings = []
     for axis in axes:
         key = axis["key"]
+        warnings = []   # 이 축의 경고
         item = data.get(key)
         if not isinstance(item, dict):
-            warnings.append(f"{key}: 답에 없음 → 빈 값으로 둠")
+            warnings.append("답에 없음 → 빈 값으로 둠")
             item = {}
 
         # 태그: 글자만, 앞뒤 공백 제거, 최대 MAX_TAGS개
@@ -215,30 +222,43 @@ def check_answer(answer, axes, content):
         evidence = evidence.strip() if isinstance(evidence, str) else ""
 
         if tags and not evidence:
-            warnings.append(f"{key}: 태그는 있는데 근거가 없음")
+            warnings.append("태그는 있는데 근거가 없음")
         if evidence and not in_text(evidence, content):
-            warnings.append(f"{key}: 근거 문장이 해설에 그대로 없음 (지어냈는지 확인)")
+            warnings.append("근거 문장이 해설에 그대로 없음 (지어냈는지 확인)")
 
-        result[key] = {"tags": tags, "evidence": evidence}
+        result[key] = {"tags": tags, "evidence": evidence, "warnings": warnings}
 
-    return result, warnings
+    return result
 
 
-# 6. 파일 저장
-def save_tags(place_id, axes_result, warnings):
+# 6. tags.csv에 줄 추가
+def append_rows(place_id, place_name, axes_result):
     '''
-    recommend/tags/{place_id}.json 으로 저장 (reviewed: false)
-    사람이 검수한 뒤 reviewed를 true로 바꾸고, 다 본 경고는 지움
+    장소 하나의 결과를 tags.csv 끝에 축마다 한 줄씩 추가 (reviewed: false)
+    tags는 ", "로, warnings는 " / "로 이어 붙임
+    파일이 없으면 칸 이름 줄부터 만듦
     '''
-    TAGS_DIR.mkdir(exist_ok=True)
-    record = {"place_id": place_id, "reviewed": False, "warnings": warnings, "axes": axes_result}
-    with open(tag_path(place_id), "w", encoding="utf-8") as f:
-        json.dump(record, f, ensure_ascii=False, indent=2)
-        f.write("\n")
+    is_new = not TAGS_FILE.exists()
+    # 새 파일일 때만 utf-8-sig(BOM) → 이어 쓸 때 파일 중간에 BOM이 끼지 않게
+    encoding = "utf-8-sig" if is_new else "utf-8"
+    with open(TAGS_FILE, "a", encoding=encoding, newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=CSV_COLUMNS)
+        if is_new:
+            writer.writeheader()
+        for key, item in axes_result.items():
+            writer.writerow({
+                "place_id": place_id,
+                "place_name": place_name,
+                "axis": key,
+                "tags": ", ".join(item["tags"]),
+                "evidence": item["evidence"],
+                "warnings": " / ".join(item["warnings"]),
+                "reviewed": "false",
+            })
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="place_scripts 해설 → Azure OpenAI → 축별 태그·근거 → recommend/tags/{place_id}.json")
+    parser = argparse.ArgumentParser(description="place_scripts 해설 → Azure OpenAI → 축별 태그·근거 → recommend/tags.csv")
     parser.add_argument("--dry-run", action="store_true", help="대상 장소 목록만 출력 (GPT 호출·파일 저장 없음)")
     return parser.parse_args()
 
@@ -255,14 +275,14 @@ def main():
     if not axes:
         sys.exit("axes 표가 비어 있음 (시대·건물·종교를 먼저 넣어야 함)")
 
-    #2. 이미 파일이 있는 장소는 빼기
+    #2. tags.csv에 이미 있는 장소는 빼기
     todo = filter_todo(scripts)
     print(f"축 {len(axes)}개, 해설 {len(scripts)}곳 중 새로 뽑을 장소 {len(todo)}곳")
 
     #--dry-run이면 목록만 출력
     if args.dry_run:
-        for place_id, content in todo:
-            print(f"  place_id={place_id} 해설 {len(content or '')}자")
+        for place_id, place_name, content in todo:
+            print(f"  place_id={place_id} {place_name} 해설 {len(content or '')}자")
         return
 
     deployment = os.getenv("AZURE_OPENAI_CHAT_DEPLOYMENT")
@@ -273,9 +293,9 @@ def main():
     warn_count = 0    # 그중 경고가 있는 장소 수
     fail_count = 0    # 실패해서 건너뛴 장소 수
 
-    for place_id, content in todo:
+    for place_id, place_name, content in todo:
         if not content or not content.strip():
-            print(f"[건너뜀] 해설이 비어 있음: place_id={place_id}")
+            print(f"[건너뜀] 해설이 비어 있음: place_id={place_id} {place_name}")
             fail_count += 1
             continue
 
@@ -283,22 +303,23 @@ def main():
         time.sleep(CALL_INTERVAL)
         answer = ask_gpt(client, deployment, build_messages(axes, content))
         if answer is None:
-            print(f"[건너뜀] GPT 호출 실패: place_id={place_id}")
+            print(f"[건너뜀] GPT 호출 실패: place_id={place_id} {place_name}")
             fail_count += 1
             continue
 
-        #4. 답 검사 → 파일 저장
-        axes_result, warnings = check_answer(answer, axes, content)
+        #4. 답 검사 → tags.csv에 줄 추가
+        axes_result = check_answer(answer, axes, content)
         if axes_result is None:
-            print(f"[건너뜀] JSON이 아닌 답: place_id={place_id}")
+            print(f"[건너뜀] JSON이 아닌 답: place_id={place_id} {place_name}")
             fail_count += 1
             continue
 
-        save_tags(place_id, axes_result, warnings)
+        append_rows(place_id, place_name, axes_result)
+        warnings = sum(len(item["warnings"]) for item in axes_result.values())
         new_count += 1
         if warnings:
             warn_count += 1
-        print(f"[새로 {new_count}] place_id={place_id} 경고 {len(warnings)}개")
+        print(f"[새로 {new_count}] place_id={place_id} {place_name} 경고 {warnings}개")
 
     client.close()
     print(f"끝: 새로 저장 {new_count}곳 (경고 있는 곳 {warn_count}곳), 건너뜀 {fail_count}곳")
