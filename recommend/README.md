@@ -3,8 +3,29 @@
 장소 해설(`place_scripts`)을 읽어 추천 축(`axes`)마다 태그와 근거를 뽑고, 사람이 검수한 뒤 DB(`place_axis_tags`)에 넣습니다.
 
 ```
-extract_tags.py → tags.csv (reviewed: false) → 사람 검수 (reviewed: true) → DB
+extract_tags.py → tags.csv (reviewed: false) → 사람 검수 (reviewed: true) → embed_tags.py → DB
 ```
+
+| 파일 | 하는 일 |
+| --- | --- |
+| `extract_tags.py` | 장소 해설 → LLM → `tags.csv` 초안 (이미 있는 장소는 건너뜀) |
+| `tags.csv` | 장소·축별 태그와 근거 (사람이 검수) |
+| `embed_tags.py` | 검수된 줄 → 임베딩·축 점수 → DB |
+
+## 실행
+
+장소 해설이 추가·수정되면 초안을 만들고, 검수가 끝나면 DB에 넣습니다.
+
+```bash
+python recommend/extract_tags.py --dry-run   # 대상만 확인
+python recommend/extract_tags.py
+
+git pull                                     # 최신 검수본 받기
+python recommend/embed_tags.py --dry-run     # 넣을 줄만 확인
+python recommend/embed_tags.py
+```
+
+`embed_tags.py`는 `reviewed`가 `true`이고 태그가 있는 줄만 DB에 넣습니다. 실행할 때마다 같은 모델 버전의 줄을 모두 지우고 새로 넣으므로, 파일에서 고치거나 비운 줄이 DB에도 그대로 반영됩니다.
 
 ## tags.csv 모양
 

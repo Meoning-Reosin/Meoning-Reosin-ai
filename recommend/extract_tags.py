@@ -44,7 +44,7 @@ CSV_COLUMNS = ["place_id", "place_name", "axis", "tags", "evidence", "warnings",
 MAX_TAGS = 3                                     # 축마다 태그 최대 개수
 
 
-# 1. DB 읽기
+# 1. DB 읽기 (axes + place_scripts)
 
 #axes 테이블
 SELECT_AXES = """
@@ -91,7 +91,7 @@ def connect_db():
     return psycopg.connect(database_url)
 
 
-# 2. 이어하기: tags.csv에 이미 있는 장소는 빼기
+# 2. 이미 한 장소 빼기 (즉 tags.csv에 이미 있는 장소는 빼기)
 def done_place_ids():
     '''tags.csv에 이미 있는 place_id 모음 (파일이 없으면 빈 모음)'''
     if not TAGS_FILE.exists():
