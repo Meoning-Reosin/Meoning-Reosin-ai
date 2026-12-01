@@ -55,9 +55,10 @@ SELECT_AXES = """
 
 #place_scripts 테이블 + 장소 이름 (검수할 때 알아보기 쉽게)
 SELECT_SCRIPTS = """
-    SELECT s.place_id, p.name_ko, s.content_ko
+    SELECT s.place_id, p.name_ko, s.content AS content_ko
     FROM place_scripts AS s
     JOIN places AS p ON p.place_id = s.place_id
+    WHERE s.language = 'ko'
     ORDER BY s.place_id
 """
 
