@@ -4,30 +4,25 @@
 
 | 파일 | 하는 일 |
 | --- | --- |
-| `register_images.py` | Blob 참조 사진 → DB `place_images` 등록 (`is_reference = true`) |
 | `build_index.py` | 참조 사진 → 벡터 → DB `place_image_embeddings` |
 
 ## 실행
 
-사진 추가·모델 버전 변경 때만 실행합니다. 순서가 중요합니다: 사진을 Blob에 올림 → 등록 → 벡터 만들기.
+참조 사진이 추가되거나 모델 버전이 바뀌면 실행합니다. 먼저 Blob에 사진이 있고 `place_images`에 참조 사진으로 등록되어 있는지 확인합니다.
 
 ```bash
 az login
-python recognition/register_images.py --dry-run   # 등록할 사진만 확인
-python recognition/register_images.py             # 필요하면 --source "AI Hub" --license "..." 로 출처·라이선스도 기록
-python recognition/build_index.py --dry-run       # 대상만 확인
+python recognition/build_index.py --dry-run  # 임베딩할 사진 목록 확인
 python recognition/build_index.py
 ```
 
-`build_index.py`는 `place_images`에서 `is_reference = true`인 줄만 처리하므로, 등록을 안 하면 대상이 0장입니다.
+`build_index.py`는 현재 모델 버전의 임베딩이 없는 참조 사진을 처리합니다.
 
 ## 데이터
 
 - 정제된 참조 사진은 Blob `curated` 컨테이너의 `{place_id}/` 경로에 장소별로 저장합니다.
-- `register_images.py`는 이 경로의 사진을 `place_images`에 넣습니다 (`blob_path`는 `{place_id}/{파일 이름}`, 컨테이너 이름은 붙이지 않음).
-  - `places`에 없는 `place_id` 폴더, 사진 확장자(`REGISTER_IMAGE_EXTENSIONS`)가 아닌 파일은 건너뜀
-  - 이미 등록된 경로는 바꾸지 않음 (표시용 사진으로 등록된 경로는 경고만 출력). 여러 번 실행해도 안전
-  - DB 계정은 `places` 읽기, `place_images` 읽기·쓰기 권한이 필요
+- `place_images`의 참조 사진 행은 수동으로 관리합니다. `is_reference`는 `true`로 설정하고 `blob_path`는 컨테이너 기준 경로인 `{place_id}/{파일 이름}`으로 저장합니다.
+- 임베딩 실행에 쓰는 DB 계정은 `place_images` 읽기와 `place_image_embeddings` 읽기·삽입 권한이 필요합니다.
 
 ## Model Contract
 
