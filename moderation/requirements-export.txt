@@ -1,0 +1,8 @@
+# export_onnx.py 실행용 (판정 서버에는 필요 없음)
+torch==2.7.1
+transformers==4.51.3
+huggingface-hub==0.32.4
+onnx==1.18.0
+onnxruntime==1.22.0
+tokenizers==0.21.4
+numpy==2.2.6
