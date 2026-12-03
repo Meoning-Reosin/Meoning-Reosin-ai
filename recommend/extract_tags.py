@@ -27,6 +27,7 @@ import json
 import os
 import sys
 import time
+import unicodedata
 from pathlib import Path
 
 import httpx
@@ -42,6 +43,7 @@ RETRY_WAIT = 10                               # 429 -> retry까지 쉬는 시간
 TAGS_FILE = Path(__file__).parent / "tags.csv"   # 결과 파일 (recommend/tags.csv)
 CSV_COLUMNS = ["place_id", "place_name", "axis", "tags", "evidence", "warnings", "reviewed"]
 MAX_TAGS = 3                                     # 축마다 태그 최대 개수
+TEMPERATURE = 0   # 0 = 같은 질문에 최대한 같은 답 (실행마다 흔들림 줄이기)
 
 
 # 1. DB 읽기 (axes + place_scripts)
@@ -117,13 +119,22 @@ SYSTEM_PROMPT = """너는 서울 역사 장소의 해설을 읽고, 장소 추�
 
 규칙
 - 해설에 적힌 내용만 쓴다. 해설에 없는 사실은 지어내지 않는다.
-- evidence는 해설의 문장을 고치지 않고 그대로 옮긴다.
-- 축에 맞는 내용이 해설에 없으면 tags는 [], evidence는 ""로 둔다.
 - 태그는 짧은 명사로 쓴다 (예: 개화기, 붉은 벽돌, 감리교 선교). 축마다 최대 {max_tags}개.
-- 답은 [답 형식]과 같은 JSON만 쓴다."""
+- 축에 맞는 내용이 해설에 없으면 tags는 [], evidence는 ""로 둔다. 억지로 채우지 않는다.
+- 답은 [답 형식]과 같은 JSON만 쓴다.
+
+evidence (근거 문장)
+- 해설에서 태그를 가장 잘 보여 주는 문장 하나만 고른다.
+- 고른 문장을 처음부터 마침표까지 글자 하나 바꾸지 않고 그대로 복사한다.
+- 문장을 중간에서 자르거나, 두 문장 이상을 이어 붙이거나, "..." 또는 "…"로 줄이지 않는다.
+- 문장 앞의 [김상궁] 같은 말한 사람 표시는 빼고 문장만 옮긴다.
+
+장소 범위
+- 태그는 [장소] 자체에 대한 내용만 쓴다. 주변 장소, 다른 건물, 등장인물의 다른 이야기는 쓰지 않는다.
+- religion(종교)은 그 장소가 종교 시설이었거나, 그 장소에서 선교·예배·제사 같은 종교 활동이 있었을 때만 채운다. 어떤 사람이 선교사였다거나 선교사가 모임에 왔다는 이야기만으로는 채우지 않는다."""
 
 
-def build_messages(axes, content):
+def build_messages(axes, content, place_name=None):
     '''
     축 목록 + 해설 하나 → GPT에게 보낼 메시지 [규칙, 질문]
     답 형식도 axes에서 만듦 → 축이 늘면 답 형식도 같이 늘어남
@@ -135,6 +146,8 @@ def build_messages(axes, content):
         indent=2,
     )
     question = f"[축]\n{axis_lines}\n\n[답 형식]\n{answer_format}\n\n[해설]\n{content}"
+    if place_name:
+        question = f"[장소] {place_name}\n\n{question}"
 
     return [
         {"role": "system", "content": SYSTEM_PROMPT.format(max_tags=MAX_TAGS)},
@@ -150,7 +163,7 @@ def ask_gpt(client, deployment, messages):
     '''
     url = f"/openai/deployments/{deployment}/chat/completions"
     params = {"api-version": API_VERSION}
-    body = {"messages": messages, "response_format": {"type": "json_object"}}
+    body = {"messages": messages, "response_format": {"type": "json_object"}, "temperature": TEMPERATURE}
 
     for _ in range(MAX_RETRY):
         try:
@@ -185,9 +198,19 @@ def make_chat_client():
 
 
 # 5. GPT 답 검사
+def normalize_text(text):
+    '''
+    비교용 글자 맞추기
+    - NFKC: 모양은 같고 코드만 다른 글자를 하나로 (호환용 한자 禮 U+F9B6 → 禮 U+79AE 등)
+      해설 원문에 호환용 한자가 섞여 있으면 GPT가 일반 한자로 옮겨 써서 같은 문장인데도 경고가 남
+    - 띄어쓰기·줄바꿈은 한 칸으로
+    '''
+    return " ".join(unicodedata.normalize("NFKC", text).split())
+
+
 def in_text(part, whole):
-    '''part가 whole 안에 그대로 있는지 (띄어쓰기·줄바꿈 차이는 무시)'''
-    return " ".join(part.split()) in " ".join(whole.split())
+    '''part가 whole 안에 그대로 있는지 (띄어쓰기·줄바꿈, 호환용 한자 차이는 무시)'''
+    return normalize_text(part) in normalize_text(whole)
 
 
 def check_answer(answer, axes, content):
@@ -302,7 +325,7 @@ def main():
 
         #3. 질문 만들기 → GPT
         time.sleep(CALL_INTERVAL)
-        answer = ask_gpt(client, deployment, build_messages(axes, content))
+        answer = ask_gpt(client, deployment, build_messages(axes, content, place_name))
         if answer is None:
             print(f"[건너뜀] GPT 호출 실패: place_id={place_id} {place_name}")
             fail_count += 1
