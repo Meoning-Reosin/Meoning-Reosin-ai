@@ -1,6 +1,6 @@
 # Meoning-Reosin-ai
 
-워크크 프로젝트의 AI 레포입니다. 건물 인식용 참조 벡터, 장소 추천용 태그, 연결 설명(RAG)용 근거 문단을 만듭니다.
+워크크 프로젝트의 AI 레포입니다. 건물 인식용 참조 벡터, 장소 추천용 태그, 연결 설명(RAG)용 근거 문단을 만들고, 닉네임 판정 서버를 둡니다.
 
 ## AI 기능
 
@@ -9,6 +9,7 @@
 | 건물 인식 | Azure AI Vision (이미지 임베딩) | [recognition](recognition/README.md) | `place_image_embeddings` | `app/recognitions/client.py` |
 | 추천 태그 | Azure OpenAI (채팅·텍스트 임베딩) | [recommend](recommend/README.md) | `place_axis_tags` | `app/recommendations/axis_vectors.py` |
 | 연결 설명 (RAG) | Azure OpenAI (텍스트 임베딩·채팅) | [description](description/README.md) | `place_paragraph` | `app/recommendations/explainer.py` |
+| 닉네임 판정 | Azure Container Apps (공개 모델 kor_unsmile, ONNX INT8) | [moderation](moderation/README.md) | - (모델 파일은 Blob `models`) | `app/moderation/client.py` |
 
 혼잡도 예측은 예정 기능입니다.
 
@@ -21,7 +22,8 @@ Meoning-Reosin-ai/
 ├── README.md
 ├── recognition/        # 건물 인식용 참조 벡터
 ├── recommend/          # 추천 태그 추출·검수·적재
-└── description/        # 연결 설명용 근거 문단 적재
+├── description/        # 연결 설명용 근거 문단 적재
+└── moderation/         # 닉네임 판정 서버 (예외: 서비스 중 ACA에서 실행되는 코드)
 ```
 
 ## 로컬 환경 설정

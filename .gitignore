@@ -17,3 +17,7 @@ cache/
 __pycache__/
 .venv/
 .vscode/
+
+# 닉네임 판정 모델 파일 (Blob models 컨테이너에 둠)
+moderation/models/
+*.onnx
