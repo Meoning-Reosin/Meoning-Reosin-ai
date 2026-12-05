@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 
 from moderation import NicknameModerator
 
+logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("moderation")
 MODEL_DIR = Path(os.environ.get("MODEL_DIR", "/app/models"))
 MODEL_FIELDS = {f.strip() for f in os.environ.get("MODEL_FIELDS", "nickname").split(",") if f.strip()}
