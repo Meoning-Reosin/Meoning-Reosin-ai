@@ -5,8 +5,10 @@
 '''
 흐름
   1. recommend/tags.csv에서 reviewed: true이고 태그가 있는 줄만 읽음
+     영어 태그(tags_en)는 reviewed_en: true인 줄만 함께 읽음 (검수 전 영어는 DB에 넣지 않음)
   2. 줄마다 "축 이름: 태그. 근거" 글을 만들어 Azure OpenAI 임베딩 → 길이 1로 정규화
   3. 축 점수 = 줄 벡터 ↔ 축 설명(axes.description_ko) 벡터의 코사인 유사도
+     점수·임베딩은 한국어 태그 기준이고, 영어 태그는 영어 화면의 칩 이름으로만 쓰임
   4. DB place_axis_tags에서 같은 모델 버전의 줄을 모두 지우고 새로 넣음 (한 묶음으로 실행)
      → tags.csv에서 고치거나 비운 줄이 DB에도 그대로 반영됨
 
@@ -51,8 +53,10 @@ def split_tags(text):
 
 def load_reviewed_rows():
     '''
-    → [{"place_id", "axis", "tags", "evidence"}, ...]
+    → [{"place_id", "axis", "tags", "tags_en", "evidence"}, ...]
     reviewed가 true이고 태그가 있는 줄만 (검수 전 줄, 태그가 빈 줄은 빠짐)
+    tags_en은 reviewed_en이 true인 줄만 읽고, 아니면 [] (DB에는 빈 영어 태그로 들어가 한국어로 보임)
+    영어 태그가 있는데 한국어와 개수가 다르면 멈춤 (칩 이름이 엇갈리지 않게)
     같은 장소·축 줄이 두 번 있으면 멈춤 (어느 쪽이 맞는지 사람이 정해야 함)
     '''
     if not TAGS_FILE.exists():
@@ -74,7 +78,12 @@ def load_reviewed_rows():
                 sys.exit(f"tags.csv에 같은 줄이 두 번 있음: place_id={place_id} axis={axis}")
             seen.add((place_id, axis))
 
-            rows.append({"place_id": place_id, "axis": axis, "tags": tags, "evidence": row["evidence"].strip()})
+            # 영어 태그: 검수가 끝난 줄(reviewed_en: true)만. 칸이 없는 예전 파일이면 빈 값
+            tags_en = split_tags(row.get("tags_en") or "") if (row.get("reviewed_en") or "").strip().lower() == "true" else []
+            if tags_en and len(tags_en) != len(tags):
+                sys.exit(f"tags_en 개수가 tags와 다름: place_id={place_id} axis={axis} (한국어 {len(tags)}개, 영어 {len(tags_en)}개)")
+
+            rows.append({"place_id": place_id, "axis": axis, "tags": tags, "tags_en": tags_en, "evidence": row["evidence"].strip()})
     return rows
 
 
@@ -210,8 +219,8 @@ def axis_scores(rows, row_vectors, axis_vectors):
 DELETE_TAGS = "DELETE FROM place_axis_tags WHERE model_version = %s"
 
 INSERT_TAG = """
-    INSERT INTO place_axis_tags (place_id, axis_id, model_version, tags, evidence, reviewed, score, embedding)
-    VALUES (%s, %s, %s, %s, %s, true, %s, %s::vector)
+    INSERT INTO place_axis_tags (place_id, axis_id, model_version, tags, tags_en, evidence, reviewed, score, embedding)
+    VALUES (%s, %s, %s, %s, %s, %s, true, %s, %s::vector)
 """
 
 
@@ -225,11 +234,11 @@ def replace_tags(conn, model_version, records):
     같은 모델 버전의 줄을 모두 지우고 records로 새로 넣음
     → tags.csv에서 고치거나 비운 줄이 DB에도 그대로 반영됨
     한 묶음: 전부 성공하면 commit, 중간에 실패하면 rollback (DB는 예전 그대로)
-    records: [{"place_id", "axis_id", "tags", "evidence", "score", "embedding"}, ...]
-    tags는 파이썬 리스트 → DB text[] 로 들어감
+    records: [{"place_id", "axis_id", "tags", "tags_en", "evidence", "score", "embedding"}, ...]
+    tags, tags_en은 파이썬 리스트 → DB text[] 로 들어감
     '''
     params = [
-        (r["place_id"], r["axis_id"], model_version, r["tags"], r["evidence"], r["score"], to_pgvector(r["embedding"]))
+        (r["place_id"], r["axis_id"], model_version, r["tags"], r["tags_en"], r["evidence"], r["score"], to_pgvector(r["embedding"]))
         for r in records
     ]
     try:
@@ -274,7 +283,8 @@ def main():
 
     #1. tags.csv에서 검수된 줄 읽기
     rows = load_reviewed_rows()
-    print(f"검수된 줄: {len(rows)}개 (모델 버전 {model_version})")
+    english = sum(1 for row in rows if row["tags_en"])
+    print(f"검수된 줄: {len(rows)}개, 그중 영어 태그가 있는 줄 {english}개 (모델 버전 {model_version})")
     if not rows:
         sys.exit("넣을 줄이 없음 → DB는 바꾸지 않음")
 
@@ -315,6 +325,7 @@ def main():
             "place_id": row["place_id"],
             "axis_id": axes[row["axis"]]["axis_id"],
             "tags": row["tags"],
+            "tags_en": row["tags_en"],
             "evidence": row["evidence"],
             "score": score,
             "embedding": vector,

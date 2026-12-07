@@ -8,6 +8,7 @@
   2. 장소마다 Azure OpenAI(chat 모델)에게 축별 태그와 근거 문장을 뽑게 함
   3. recommend/tags.csv 끝에 축마다 한 줄씩 추가 (reviewed: false)
   → 사람이 파일을 열어 검수하고 reviewed를 true로 바꿈
+  → 영어 태그는 translate_tags.py로 tags_en을 채우고 검수 (reviewed_en: true)
   → 다음 단계 스크립트가 reviewed: true 줄만 임베딩해서 DB(place_axis_tags)에 넣음
 
 접속
@@ -41,7 +42,8 @@ CALL_INTERVAL = 1                             # 1초 간격
 MAX_RETRY = 5                                 # 429 -> 다시 시도할 횟수
 RETRY_WAIT = 10                               # 429 -> retry까지 쉬는 시간
 TAGS_FILE = Path(__file__).parent / "tags.csv"   # 결과 파일 (recommend/tags.csv)
-CSV_COLUMNS = ["place_id", "place_name", "axis", "tags", "evidence", "warnings", "reviewed"]
+CSV_COLUMNS = ["place_id", "place_name", "axis", "tags", "tags_en", "evidence", "warnings", "reviewed", "reviewed_en"]
+# tags_en, reviewed_en은 translate_tags.py가 채움 (여기서는 빈 칸으로 둠)
 MAX_TAGS = 3                                     # 축마다 태그 최대 개수
 TEMPERATURE = 0   # 0 = 같은 질문에 최대한 같은 답 (실행마다 흔들림 줄이기)
 
@@ -275,9 +277,11 @@ def append_rows(place_id, place_name, axes_result):
                 "place_name": place_name,
                 "axis": key,
                 "tags": ", ".join(item["tags"]),
+                "tags_en": "",
                 "evidence": item["evidence"],
                 "warnings": " / ".join(item["warnings"]),
                 "reviewed": "false",
+                "reviewed_en": "false",
             })
 
 
